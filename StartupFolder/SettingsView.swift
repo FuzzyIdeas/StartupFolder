@@ -16,6 +16,8 @@ struct SettingsView: View {
 
     @Default(.checkForUpdates) var checkForUpdates
     @Default(.updateCheckInterval) var updateCheckInterval
+    @Default(.gentleUpdateReminders) var gentleUpdateReminders
+    @Default(.silentUpdates) var silentUpdates
 
     var body: some View {
         Form {
@@ -113,6 +115,13 @@ struct SettingsView: View {
                         Text("Every 3 days").tag(UpdateCheckInterval.everyThreeDays.rawValue)
                         Text("Weekly").tag(UpdateCheckInterval.weekly.rawValue)
                     }.pickerStyle(.menu)
+                    // Only checks that notify show a reminder: silent updates install without asking.
+                    Picker("Update reminder", selection: $gentleUpdateReminders) {
+                        Text("Gentle").tag(true)
+                        Text("Dialog").tag(false)
+                    }
+                    .pickerStyle(.menu)
+                    .disabled(!checkForUpdates || silentUpdates)
 
                     GentleUpdateView(updater: updater)
                 }
