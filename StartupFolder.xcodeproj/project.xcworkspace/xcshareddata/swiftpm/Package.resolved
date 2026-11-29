@@ -33,8 +33,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/FuzzyIdeas/LaunchAtLogin",
       "state" : {
-        "revision" : "5173435c65730c87b8e8075955d90330bed641b5",
-        "version" : "1.2.0"
+        "revision" : "9a0d7003bb2e150b2bff79381c67f6bd61b83764",
+        "version" : "1.2.1"
       }
     },
     {
@@ -43,7 +43,7 @@
       "location" : "https://github.com/FuzzyIdeas/Lowtech",
       "state" : {
         "branch" : "ventura",
-        "revision" : "94beeca8545fc4c80396c98cfa1561fe6b233f6e"
+        "revision" : "eebb5f26494a30b306b296ace4b1b6847fd3c1f7"
       }
     },
     {
