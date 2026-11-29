@@ -103,11 +103,16 @@ struct SettingsView: View {
             if let updater = updateManager.updater {
                 Section(header: Text("Updates *(current version: `v\(Bundle.main.version)`)*")) {
                     Toggle("Automatically check for updates", isOn: $checkForUpdates)
+                    // A menu, since seven intervals as segments are wider than the Settings window.
                     Picker("Update check interval", selection: $updateCheckInterval) {
+                        Text("Hourly").tag(UpdateCheckInterval.hourly.rawValue)
+                        Text("Every 3 hours").tag(UpdateCheckInterval.everyThreeHours.rawValue)
+                        Text("Every 6 hours").tag(UpdateCheckInterval.everySixHours.rawValue)
+                        Text("Every 12 hours").tag(UpdateCheckInterval.everyTwelveHours.rawValue)
                         Text("Daily").tag(UpdateCheckInterval.daily.rawValue)
                         Text("Every 3 days").tag(UpdateCheckInterval.everyThreeDays.rawValue)
                         Text("Weekly").tag(UpdateCheckInterval.weekly.rawValue)
-                    }.pickerStyle(.segmented)
+                    }.pickerStyle(.menu)
 
                     GentleUpdateView(updater: updater)
                 }
