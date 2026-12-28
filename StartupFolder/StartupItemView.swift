@@ -207,6 +207,9 @@ struct StartupItemView: View {
                 runtime = durationText()
             }
         }
+        .task(id: item.status) {
+            await watchOutput()
+        }
     }
 
     var trashedActions: some View {
@@ -267,8 +270,6 @@ struct StartupItemView: View {
             .foregroundStyle(.red)
 
             if item.stdoutFilePath != nil {
-                let outSize = item.stdoutFilePath?.fileSize() ?? 0
-
                 Button {
                     if outSize < 100 * 1024 {
                         showStdout = true
@@ -281,7 +282,6 @@ struct StartupItemView: View {
                 .disabled(outSize <= 0)
             }
             if item.stdoutFilePath != nil {
-                let errSize = item.stderrFilePath?.fileSize() ?? 0
                 Button {
                     if errSize < 100 * 1024 {
                         showStderr = true
@@ -330,6 +330,18 @@ struct StartupItemView: View {
         }.frame(width: 600, height: 300, alignment: .topLeading)
     }
 
+    /// Keep the output buttons up to date while the item runs, since it can write at any time.
+    func watchOutput() async {
+        repeat {
+            outSize = item.stdoutFilePath?.fileSize() ?? 0
+            errSize = item.stderrFilePath?.fileSize() ?? 0
+            guard item.isRunning, item.type != .app else {
+                return
+            }
+            try? await Task.sleep(for: .seconds(2))
+        } while !Task.isCancelled
+    }
+
     func durationText(endDate: Date? = nil) -> String? {
         guard let start = item.startTime else {
             return nil
@@ -366,6 +378,8 @@ struct StartupItemView: View {
 
     @State private var showStdout = false
     @State private var showStderr = false
+    @State private var outSize = 0
+    @State private var errSize = 0
 
 }
 

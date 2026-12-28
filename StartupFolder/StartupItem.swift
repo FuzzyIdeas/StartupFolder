@@ -258,7 +258,7 @@ class StartupItem: Identifiable, CustomStringConvertible {
         status == .running && (app.map { !$0.isTerminated } ?? process?.isRunning ?? (pid != nil))
     }
 
-    @ObservationIgnored var app: NSRunningApplication? {
+    var app: NSRunningApplication? {
         willSet {
             appTerminatedObserver?.cancel()
             appTerminatedObserver = nil
@@ -331,7 +331,7 @@ class StartupItem: Identifiable, CustomStringConvertible {
                 status = .running
             }
         case .script, .binary:
-            guard let pid = shell("/usr/bin/pgrep", args: ["-n", "-f", url.resolvingAliasOrSymlink.path]).o?.i32
+            guard let pid = newestPid(matching: url.resolvingAliasOrSymlink.path)
             else { return }
             mainAsync { [weak self] in
                 guard let self else { return }
@@ -341,7 +341,7 @@ class StartupItem: Identifiable, CustomStringConvertible {
                 status = .running
             }
         case .shortcut:
-            guard let shortcut, let pid = shell("/usr/bin/pgrep", args: ["-n", "-f", shortcut.identifier ?! shortcut.name]).o?.i32
+            guard let shortcut, let pid = newestPid(matching: shortcut.identifier ?! shortcut.name)
             else { return }
             mainAsync { [weak self] in
                 guard let self else { return }
@@ -755,6 +755,18 @@ func downloadFavicon(for url: URL) async -> NSImage? {
         log.error("Failed to retrieve or save favicon with error: \(String(describing: error))")
         return nil
     }
+}
+
+/// The newest process that has this text in its command line.
+///
+/// A pgrep leaves itself out of its results, but it finds every other pgrep that is looking for the
+/// same text at that moment. With the first letter in brackets, the pattern doesn't match itself.
+func newestPid(matching text: String) -> Int32? {
+    guard let first = text.first else {
+        return nil
+    }
+    let pattern = "[\(first)]" + NSRegularExpression.escapedPattern(for: String(text.dropFirst()))
+    return shell("/usr/bin/pgrep", args: ["-n", "-f", pattern]).o?.i32
 }
 
 func getStartTime(forPid pid: Int32) -> Date? {
