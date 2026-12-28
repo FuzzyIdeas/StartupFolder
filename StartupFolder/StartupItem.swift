@@ -620,11 +620,11 @@ class StartupItem: Identifiable, CustomStringConvertible {
                 log.error("Failed to extract shortcut from \(url)")
                 return
             }
-            process = shellProc("/usr/bin/shortcuts", args: ["run", shortcut.identifier ?! shortcut.name])
+            process = launchItemProcess("/usr/bin/shortcuts", args: ["run", shortcut.identifier ?! shortcut.name])
         } else if type == .script, !url.isExecutable(), let scriptRunner = ScriptRunner(fromExtension: ext) {
-            process = shellProc(scriptRunner.path, args: [path], env: SM.shellEnv)
+            process = launchItemProcess(scriptRunner.path, args: [path], env: SM.shellEnv)
         } else {
-            process = shellProc(path, args: [], env: SM.shellEnv)
+            process = launchItemProcess(path, args: [], env: SM.shellEnv)
         }
         guard let process else {
             status = .failed
