@@ -190,7 +190,6 @@ class StartupItem: Identifiable, CustomStringConvertible {
     @ObservationIgnored lazy var path: String = url.path
     @ObservationIgnored lazy var ext: String = url.pathExtension
     @ObservationIgnored lazy var id = "\(path)-\(type)"
-    @ObservationIgnored var observers: [AnyCancellable] = []
     @ObservationIgnored var appTerminatedObserver: AnyCancellable?
 
     var ignoreKeepAlive: ExpiringBool = false
@@ -756,18 +755,6 @@ func downloadFavicon(for url: URL) async -> NSImage? {
         log.error("Failed to retrieve or save favicon with error: \(String(describing: error))")
         return nil
     }
-}
-
-func getStartTime(forBundleID bundleID: String) -> Date? {
-    NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first?.launchDate
-}
-
-func getStartTime(forExePath exePath: String) -> Date? {
-    guard let pid = shell("/usr/bin/pgrep", args: ["-n", "-f", exePath]).o?.i32 else {
-        return nil
-    }
-
-    return getStartTime(forPid: pid)
 }
 
 func getStartTime(forPid pid: Int32) -> Date? {

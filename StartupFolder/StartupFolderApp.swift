@@ -20,9 +20,8 @@ class AppDelegate: LowtechIndieAppDelegate {
 
     var window: NSWindow?
 
-    // if env contains login=true
+    /// if env contains login=true
     var isLaunchedAtLogin = ProcessInfo.processInfo.environment["login"] == "true"
-    var launchTimestamp = Date()
 
     var isSystemShuttingDown = false
 
