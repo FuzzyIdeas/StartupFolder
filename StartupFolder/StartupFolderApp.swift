@@ -98,10 +98,11 @@ class AppDelegate: LowtechIndieAppDelegate {
             }
 
             for app in newApps {
-                guard let item = SM.startupItems.first(where: { $0.bundleIdentifier == app.bundleIdentifier }) else {
+                guard let bundleID = app.bundleIdentifier,
+                      let item = SM.startupItems.first(where: { $0.type == .app && $0.bundleIdentifier == bundleID })
+                else {
                     continue
                 }
-                item.app = app
                 if app.isTerminated {
                     item.setAppTerminated()
                 } else {
