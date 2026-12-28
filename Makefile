@@ -25,7 +25,6 @@ RELEASE_NOTES_FILES := $(wildcard ReleaseNotes/*.md)
 RELEASE_CSS_URL := https://files.lowtechguys.com/release.css
 RELEASE_CSS = $(RELEASE_CSS_URL)?v=$(shell curl -fsS $(RELEASE_CSS_URL) | md5 -q | cut -c1-8)
 ENV=Release
-DERIVED_DATA_DIR=$(shell ls -td $$HOME/Library/Developer/Xcode/DerivedData/$(NAME)-* | head -1)
 # Sparkle's generate_appcast ships as an SPM binary artifact, not on PATH. Resolve
 # the newest one from the resolved SwiftPM artifacts, falling back to PATH.
 GENERATE_APPCAST=$(or $(shell ls -t $$HOME/Library/Developer/Xcode/DerivedData/$(NAME)-*/SourcePackages/artifacts/sparkle/Sparkle/bin/generate_appcast 2>/dev/null | head -1),generate_appcast)
@@ -33,7 +32,7 @@ GENERATE_APPCAST=$(or $(shell ls -t $$HOME/Library/Developer/Xcode/DerivedData/$
 # that the keychain item does not trust, and its password prompt blocks an unattended release.
 SPARKLE_KEY=Scripts/op-env.sh op read -n "op://Agent/Sparkle ed25519 update key/credential"
 
-.PHONY: build upload release setversion appcast
+.PHONY: build dmg upload upload-dmgs upload-deltas upload-notes release setversion appcast
 
 print-%  : ; @echo $* = $($*)
 
@@ -47,18 +46,33 @@ dmg:
 	make-app --dmg -s $(NAME) -c Release --version $(FULL_VERSION) /tmp/apps/$(NAME).app
 	xcp /tmp/apps/$(NAME)-$(FULL_VERSION).dmg Releases/
 
+# Each upload opens its own SSH connection instead of joining a shared one, which can be stale
+# or busy with forwarded traffic, and gives up when the server stops answering instead of
+# hanging. DMGs and deltas are compressed already, so only the text files are compressed.
+UPLOAD_SSH=ssh -o ControlMaster=no -o ControlPath=none -o ClearAllForwardings=yes -o Compression=no -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=4
+UPLOAD_RSYNC=rsync -a --partial-dir=.rsync-partial -e "$(UPLOAD_SSH)"
+
+# The DMGs, the deltas and the notes go up in parallel, the appcast last so it never points
+# at a file that isn't there yet. StartupFolder.dmg is the same file as the release DMG, so the
+# server links it instead of receiving it twice.
 upload:
-	rsync -avzP Releases/*.{delta,dmg} hetzner:/static/lowtechguys/releases/ || true
-	rsync -avz Releases/*.html hetzner:/static/lowtechguys/ReleaseNotes/
-	rsync -avzP Releases/appcast.xml hetzner:/static/lowtechguys/startupfolder/
+	$(MAKE) -j3 upload-dmgs upload-deltas upload-notes
+ifeq (, $(BETA))
+	$(UPLOAD_SSH) hetzner 'cd /static/lowtechguys/releases && ln -f $(NAME)-$(VERSION).dmg .$(NAME).dmg && mv -f .$(NAME).dmg $(NAME).dmg'
+endif
+	$(UPLOAD_RSYNC) -vz Releases/appcast.xml hetzner:/static/lowtechguys/startupfolder/
 	cfcli -d lowtechguys.com purge
+
+upload-dmgs:
+	$(UPLOAD_RSYNC) --progress $(filter-out Releases/$(NAME).dmg,$(wildcard Releases/*.dmg)) hetzner:/static/lowtechguys/releases/
+upload-deltas:
+	$(if $(wildcard Releases/*.delta),$(UPLOAD_RSYNC) -v $(wildcard Releases/*.delta) hetzner:/static/lowtechguys/releases/)
+upload-notes:
+	$(UPLOAD_RSYNC) -vz Releases/*.html hetzner:/static/lowtechguys/ReleaseNotes/
 
 release:
 	gh release create v$(VERSION) -F ReleaseNotes/$(VERSION).md "Releases/$(NAME)-$(VERSION).dmg#$(NAME).dmg"
 	git fetch --tags
-
-sentry:
-	op run -- sentry-cli upload-dif --include-sources -o alin-panaitiu -p startupfolder --wait -- $(DERIVED_DATA_DIR)/Build/Intermediates.noindex/ArchiveIntermediates/$(NAME)/BuildProductsPath/Release/
 
 appcast: Releases/$(NAME)-$(FULL_VERSION).html
 	rm Releases/$(NAME).dmg || true
@@ -81,12 +95,16 @@ ifneq (, $(FULL_VERSION))
 	sdfk '((?:CURRENT_PROJECT|MARKETING)_VERSION) = $(OLD_VERSION);' '$$1 = $(FULL_VERSION);'
 endif
 
+# Slash-separated older versions to append to this release's HTML notes,
+# each under a "## From v<version>" heading (e.g. INCLUDE_RELEASES=1.1.5/1.2.0).
+INCLUDE_RELEASES=
+
 Releases/$(NAME)-%.html: ReleaseNotes/$(VERSION)*.md
 	@echo Compiling $^ to $@
 ifneq (, $(BETA))
-	pandoc -f gfm --section-divs -o $@ --standalone --metadata title="$(NAME) $(FULL_VERSION) - Release Notes" --css "$(RELEASE_CSS)" $(shell ls -t ReleaseNotes/$(VERSION)*.md)
+	{ cat $(shell ls -t ReleaseNotes/$(VERSION)*.md); for v in $(subst /, ,$(INCLUDE_RELEASES)); do echo; echo "## From v$$v"; echo; cat "ReleaseNotes/$$v.md"; done; } | pandoc -f gfm --section-divs -o $@ --standalone --metadata title="$(NAME) $(FULL_VERSION) - Release Notes" --css "$(RELEASE_CSS)"
 else
-	pandoc -f gfm --section-divs -o $@ --standalone --metadata title="$(NAME) $(FULL_VERSION) - Release Notes" --css "$(RELEASE_CSS)" ReleaseNotes/$(VERSION).md
+	{ cat ReleaseNotes/$(VERSION).md; for v in $(subst /, ,$(INCLUDE_RELEASES)); do echo; echo "## From v$$v"; echo; cat "ReleaseNotes/$$v.md"; done; } | pandoc -f gfm --section-divs -o $@ --standalone --metadata title="$(NAME) $(FULL_VERSION) - Release Notes" --css "$(RELEASE_CSS)"
 endif
 
 .PHONY: hooks
