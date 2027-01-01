@@ -48,6 +48,9 @@ class AppDelegate: LowtechIndieAppDelegate {
         setupCleanup()
         setupLaunchAtLogin()
         UM.updater = updateController.updater
+        // Quitting with a cleanup turned on closes the startup items, and nothing would open them again.
+        StagedUpdate.shared.busy = { Defaults[.onCleanup].isEmpty ? nil : "quitting closes the startup items" }
+        StagedUpdate.shared.willQuit = { [self] in isSystemShuttingDown = true }
         SM.setupStartupFolder()
         SM.loadStartupItems()
         SM.watchStartupFolder()
@@ -59,6 +62,9 @@ class AppDelegate: LowtechIndieAppDelegate {
                 mainWindow?.close()
             }
             SM.launchStartupItems()
+        } else if StagedUpdate.reopened {
+            NSApp.setActivationPolicy(.accessory)
+            mainWindow?.close()
         } else if !SWIFTUI_PREVIEW {
             NSApp.setActivationPolicy(.regular)
             WM.open("main")
