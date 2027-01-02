@@ -6,12 +6,11 @@ import System
 
 struct SidebarView: View {
     var filteredItems: [StartupItem] {
-        let items = startupManager.startupItems.filter { item in
+        startupManager.startupItems.filter { item in
             (selectedStatuses.isEmpty || selectedStatuses.contains(.none) || selectedStatuses.contains(item.status)) &&
                 (selectedFolders.isEmpty || selectedFolders.contains(.none) || selectedFolders.contains(item.folder)) &&
                 (selectedTypes.isEmpty || selectedTypes.contains(.none) || selectedTypes.contains(item.type))
         }
-        return items
     }
 
     var body: some View {
@@ -97,7 +96,7 @@ struct SidebarView: View {
     }
 }
 
-// Extend the enums to include icon names and colors
+/// Extend the enums to include icon names and colors
 extension StartupItem.ExecutionStatus {
     var iconName: String {
         switch self {
