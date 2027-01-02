@@ -191,10 +191,10 @@ struct StartupItemView: View {
         }
         .padding(2)
         .sheet(isPresented: $showStdout) {
-            outputView(item.readStdout() ?? "", path: item.stdoutFilePath)
+            OutputView(path: item.stdoutFilePath)
         }
         .sheet(isPresented: $showStderr) {
-            outputView(item.readStderr() ?? "", path: item.stderrFilePath)
+            OutputView(path: item.stderrFilePath)
         }
         .onChange(of: showSettings) {
             runtime = durationText()
@@ -252,7 +252,7 @@ struct StartupItemView: View {
                     item.launch()
                 } label: {
                     Label("Start", systemImage: "play.circle")
-                }.disabled(item.isTerminating)
+                }.disabled(item.isTerminating || item.launching)
             }
 
             if item.type == .script {
@@ -294,40 +294,6 @@ struct StartupItemView: View {
                 .disabled(item.stderrSize <= 0)
             }
         }
-    }
-
-    func outputView(_ text: String, path: FilePath?) -> some View {
-        VStack(spacing: 5) {
-            HStack {
-                Button(action: {
-                    showStdout = false
-                    showStderr = false
-                }) {
-                    Image(systemName: "xmark")
-                        .font(.heavy(7))
-                        .foregroundColor(.bg.warm)
-                }
-                .buttonStyle(FlatButton(color: .fg.warm.opacity(0.6), circle: true, horizontalPadding: 5, verticalPadding: 5))
-                .padding(.top, 8).padding(.leading, 8)
-                Spacer()
-            }
-            ScrollView {
-                VStack {
-                    Text(text)
-                        .lineLimit(nil)
-                        .multilineTextAlignment(.leading)
-                        .monospaced()
-                        .fill(.topLeading)
-                }.frame(maxWidth: .infinity)
-            }
-            .padding(.bottom).padding(.horizontal, 25)
-            if let path {
-                Button("Open in editor") {
-                    NSWorkspace.shared.open([path.url], withApplicationAt: Defaults[.editorApp], configuration: .init())
-                }
-                .padding(4)
-            }
-        }.frame(width: 600, height: 300, alignment: .topLeading)
     }
 
     /// Keep the output buttons up to date while the item runs, since it can write at any time.

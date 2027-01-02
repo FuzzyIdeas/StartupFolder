@@ -240,8 +240,8 @@ class StartupItem: Identifiable, CustomStringConvertible {
 
     var process: Process? {
         didSet {
-            stdoutFilePath = process?.stdoutFilePath?.existingFilePath
-            stderrFilePath = process?.stderrFilePath?.existingFilePath
+            stdoutFilePath = process?.stdoutFilePath?.filePath
+            stderrFilePath = process?.stderrFilePath?.filePath
         }
     }
 
@@ -388,20 +388,6 @@ class StartupItem: Identifiable, CustomStringConvertible {
         }
     }
 
-    func readStdout() -> String? {
-        guard let stdoutFilePath else {
-            return nil
-        }
-        return (try? String(contentsOf: stdoutFilePath.url)) ?? ""
-    }
-
-    func readStderr() -> String? {
-        guard let stderrFilePath else {
-            return nil
-        }
-        return (try? String(contentsOf: stderrFilePath.url)) ?? ""
-    }
-
     func trash() {
         var trashURL: NSURL?
         do {
@@ -442,7 +428,7 @@ class StartupItem: Identifiable, CustomStringConvertible {
     }
 
     func launch() {
-        guard !isRunning, !isTerminating else {
+        guard !isRunning, !isTerminating, launchTask == nil else {
             return
         }
 
@@ -452,9 +438,6 @@ class StartupItem: Identifiable, CustomStringConvertible {
             status = .failed
             return
         }
-
-        launching = true
-        defer { launching = false }
 
         endTime = nil
 
@@ -471,6 +454,13 @@ class StartupItem: Identifiable, CustomStringConvertible {
     }
 
     func stop() async -> Bool {
+        if let launchTask {
+            // There is no process to stop until the launch is done, which can take long when the drive doesn't answer.
+            await launchTask.value
+            guard !Task.isCancelled else {
+                return false
+            }
+        }
         guard canTerminate else {
             status = .notStarted
             return true
@@ -569,6 +559,9 @@ class StartupItem: Identifiable, CustomStringConvertible {
         isTerminating = false
     }
 
+    /// The launch that still waits for its output files and its process.
+    @ObservationIgnored private var launchTask: Task<Void, Never>?
+
     @ObservationIgnored private var isReadingOutputSizes = false
     @ObservationIgnored private var shouldReadOutputSizesAgain = false
 
@@ -652,39 +645,76 @@ class StartupItem: Identifiable, CustomStringConvertible {
     }
 
     private func launchExecutable() {
+        let launchPath: String
+        var args: [String] = []
+        var env: [String: String]?
+
         if type == .shortcut {
             guard let shortcut else {
                 log.error("Failed to extract shortcut from \(url)")
                 return
             }
-            process = launchItemProcess("/usr/bin/shortcuts", args: ["run", shortcut.identifier ?! shortcut.name])
+            launchPath = "/usr/bin/shortcuts"
+            args = ["run", shortcut.identifier ?! shortcut.name]
         } else if type == .script, !url.isExecutable(), let scriptRunner = ScriptRunner(fromExtension: ext) {
-            process = launchItemProcess(scriptRunner.path, args: [path], env: SM.shellEnv)
+            launchPath = scriptRunner.path
+            args = [path]
+            env = SM.shellEnv
         } else {
-            process = launchItemProcess(path, args: [], env: SM.shellEnv)
+            launchPath = path
+            env = SM.shellEnv
         }
-        guard let process else {
+
+        launchTask = Task {
+            // A launch takes a few milliseconds, so its progress is shown only when the drive is slow to answer.
+            let progress = Task {
+                try await Task.sleep(for: .milliseconds(300))
+                try Task.checkCancellation()
+                launching = true
+            }
+            await launchProcess(launchPath, args: args, env: env)
+            progress.cancel()
+            launching = false
+            launchTask = nil
+        }
+    }
+
+    private func launchProcess(_ launchPath: String, args: [String], env: [String: String]?) async {
+        // The stream keeps the exit code of a process that ends before it is assigned below.
+        let (exitCodes, exit) = AsyncStream.makeStream(of: Int32.self)
+        let launched = await launchItemProcess(launchPath, args: args, env: env) { code in
+            exit.yield(code)
+            exit.finish()
+        }
+
+        process = launched
+        guard let launched else {
             status = .failed
             log.error("Failed to launch process for \(url)")
             return
         }
 
+        pid = nil
         status = .running
         startTime = Date()
+        // The previous process can report its exit during the launch.
+        endTime = nil
 
-        process.terminationHandler = { [weak self] proc in
-            // mainActor, not mainAsync: the item is main-actor isolated and only the
-            // @MainActor closure proves to the compiler that this runs there.
-            mainActor {
-                guard let self else {
-                    return
-                }
-                self.exitCode = proc.terminationStatus
-                self.endTime = Date()
-                if self.status != .terminated, !self.isTerminating {
-                    self.status = proc.terminationStatus == 0 ? .succeeded : .failed
-                }
+        Task { [weak self] in
+            for await code in exitCodes {
+                self?.processExited(launched, code: code)
             }
+        }
+    }
+
+    private func processExited(_ exited: Process, code: Int32) {
+        guard process === exited else {
+            return
+        }
+        exitCode = code
+        endTime = Date()
+        if status != .terminated, !isTerminating {
+            status = code == 0 ? .succeeded : .failed
         }
     }
 
@@ -852,22 +882,4 @@ func getStdoutAndStderrPaths(pid: Int32) -> (FilePath?, FilePath?) {
     let stderrPath = args.first { $0.hasPrefix("__swift_stderr=") }?.replacingOccurrences(of: "__swift_stderr=", with: "").existingFilePath
 
     return (stdoutPath, stderrPath)
-}
-
-/// The size of each file in bytes, 0 for a missing one.
-///
-/// `fileSize()` stops waiting after 5 seconds and leaves its read running, so calling it again would add one more
-/// blocked thread each time. This one returns only when the drive answers. The queue is a new serial one, because such
-/// a queue always gets a thread, even when other reads are blocked.
-func fileSizes(of paths: [FilePath?]) async -> [Int] {
-    await withCheckedContinuation { continuation in
-        DispatchQueue(label: "com.lowtechguys.StartupFolder.fileSizes", qos: .utility).async {
-            continuation.resume(returning: paths.map { path in
-                guard let path, let attributes = try? fm.attributesOfItem(atPath: path.string) else {
-                    return 0
-                }
-                return (attributes[.size] as? Int) ?? 0
-            })
-        }
-    }
 }
