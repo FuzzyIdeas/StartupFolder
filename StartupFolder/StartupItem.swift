@@ -335,25 +335,11 @@ class StartupItem: Identifiable, CustomStringConvertible {
                 status = .running
             }
         case .script, .binary:
-            guard let pid = newestPid(matching: url.resolvingAliasOrSymlink.path)
-            else { return }
-            mainAsync { [weak self] in
-                guard let self else { return }
-                self.pid = pid
-                (stdoutFilePath, stderrFilePath) = getStdoutAndStderrPaths(pid: pid)
-                startTime = getStartTime(forPid: pid)
-                status = .running
-            }
+            // A symlink is launched by its path in the Startup folder, and its target can also be launched from elsewhere.
+            fetchProcess(matchingAny: [url.path, url.resolvingAliasOrSymlink.path].uniqued)
         case .shortcut:
-            guard let shortcut, let pid = newestPid(matching: shortcut.identifier ?! shortcut.name)
-            else { return }
-            mainAsync { [weak self] in
-                guard let self else { return }
-                self.pid = pid
-                (stdoutFilePath, stderrFilePath) = getStdoutAndStderrPaths(pid: pid)
-                startTime = getStartTime(forPid: pid)
-                status = .running
-            }
+            guard let shortcut else { return }
+            fetchProcess(matchingAny: [shortcut.identifier ?! shortcut.name])
         default:
             return
         }
@@ -576,6 +562,57 @@ class StartupItem: Identifiable, CustomStringConvertible {
         } else if let pid {
             kill(pid, SIGTERM)
         }
+    }
+
+    private nonisolated func fetchProcess(matchingAny texts: [String]) {
+        guard let pid = newestPid(matchingAny: texts) else {
+            return
+        }
+        let startTime = getStartTime(forPid: pid)
+        Task { @MainActor [weak self] in
+            await self?.trackProcess(pid, startTime: startTime)
+        }
+    }
+
+    /// Track a process that was found running. The one that this app launched is tracked already, for as long as it runs.
+    private func trackProcess(_ pid: Int32, startTime: Date?) async {
+        guard process?.isRunning != true, launchTask == nil else {
+            return
+        }
+
+        let endedProcess = process
+        if endedProcess == nil {
+            status = .running
+            guard self.pid != pid else {
+                return
+            }
+            self.pid = pid
+            self.startTime = startTime
+        }
+
+        let (stdoutPath, stderrPath) = await readingOutput { outputFiles(ofPid: pid) }
+        guard process === endedProcess, launchTask == nil else {
+            return
+        }
+
+        if endedProcess != nil {
+            // The launched process ended, but a part of it can still run in the background, with the same output files.
+            // Any other process with this text in its command line is not the item, for example an editor.
+            guard stdoutPath != nil || stderrPath != nil else {
+                return
+            }
+            process = nil
+            self.pid = pid
+            self.startTime = startTime
+            endTime = nil
+            status = .running
+        }
+        guard self.pid == pid else {
+            return
+        }
+        stdoutFilePath = stdoutPath
+        stderrFilePath = stderrPath
+        updateOutputSizes()
     }
 
     private func handleKeepAlive() {
@@ -824,16 +861,35 @@ func downloadFavicon(for url: URL) async -> NSImage? {
     }
 }
 
-/// The newest process that has this text in its command line.
+/// The newest process that has one of these texts in its command line.
 ///
 /// A pgrep leaves itself out of its results, but it finds every other pgrep that is looking for the
 /// same text at that moment. With the first letter in brackets, the pattern doesn't match itself.
-func newestPid(matching text: String) -> Int32? {
-    guard let first = text.first else {
+///
+/// The subshells of a script have its command line too, and they are newer than the script. The script is the
+/// one that has to be stopped, so this looks for the first parent in the chain that still matches.
+func newestPid(matchingAny texts: [String]) -> Int32? {
+    let patterns = texts.filter(\.isNotEmpty).map { text in
+        "[\(text.prefix(1))]" + NSRegularExpression.escapedPattern(for: String(text.dropFirst()))
+    }
+    guard !patterns.isEmpty, let output = shell("/usr/bin/pgrep", args: ["-f", patterns.joined(separator: "|")]).o else {
         return nil
     }
-    let pattern = "[\(first)]" + NSRegularExpression.escapedPattern(for: String(text.dropFirst()))
-    return shell("/usr/bin/pgrep", args: ["-n", "-f", pattern]).o?.i32
+
+    let processes = output.split(separator: "\n").compactMap { Int32($0) }.compactMap(processInfo(ofPid:))
+    guard var process = processes.max(by: { ($0.pbi_start_tvsec, $0.pbi_start_tvusec) < ($1.pbi_start_tvsec, $1.pbi_start_tvusec) }) else {
+        return nil
+    }
+    while let parent = processes.first(where: { $0.pbi_pid == process.pbi_ppid }) {
+        process = parent
+    }
+    return Int32(process.pbi_pid)
+}
+
+private func processInfo(ofPid pid: Int32) -> proc_bsdinfo? {
+    var info = proc_bsdinfo()
+    let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+    return proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size ? info : nil
 }
 
 func getStartTime(forPid pid: Int32) -> Date? {
@@ -875,11 +931,38 @@ func getArgumentsForPID(pid: Int32) -> [String] {
     return args
 }
 
-func getStdoutAndStderrPaths(pid: Int32) -> (FilePath?, FilePath?) {
+/// The output files of a process that was launched before this app was opened.
+///
+/// Their paths are in the environment of the process, but macOS hides the environment of its own programs, such as
+/// /bin/sh. Those still have the files open as their output, unless the script redirected both outputs.
+func outputFiles(ofPid pid: Int32) -> (stdout: FilePath?, stderr: FilePath?) {
     let args = getArgumentsForPID(pid: pid)
 
     let stdoutPath = args.first { $0.hasPrefix("__swift_stdout=") }?.replacingOccurrences(of: "__swift_stdout=", with: "").existingFilePath
     let stderrPath = args.first { $0.hasPrefix("__swift_stderr=") }?.replacingOccurrences(of: "__swift_stderr=", with: "").existingFilePath
+    if stdoutPath != nil || stderrPath != nil {
+        return (stdoutPath, stderrPath)
+    }
 
-    return (stdoutPath, stderrPath)
+    let outputDir = [STDOUT_FILENO, STDERR_FILENO]
+        .compactMap { openFile(ofPid: pid, descriptor: $0)?.removingLastComponent() }
+        .first { $0.removingLastComponent().lastComponent?.string == ITEM_OUTPUT_FOLDER }
+    guard let outputDir else {
+        return (nil, nil)
+    }
+    return (
+        outputDir.appending("stdout").string.existingFilePath,
+        outputDir.appending("stderr").string.existingFilePath
+    )
+}
+
+private func openFile(ofPid pid: Int32, descriptor: Int32) -> FilePath? {
+    var info = vnode_fdinfowithpath()
+    let size = Int32(MemoryLayout<vnode_fdinfowithpath>.size)
+    guard proc_pidfdinfo(pid, descriptor, PROC_PIDFDVNODEPATHINFO, &info, size) == size else {
+        return nil
+    }
+    return withUnsafeBytes(of: &info.pvip.vip_path) { bytes in
+        bytes.baseAddress.map { FilePath(platformString: $0.assumingMemoryBound(to: CInterop.PlatformChar.self)) }
+    }
 }
