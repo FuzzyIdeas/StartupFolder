@@ -43,7 +43,7 @@
       "location" : "https://github.com/FuzzyIdeas/Lowtech",
       "state" : {
         "branch" : "ventura",
-        "revision" : "c9f8d86cba7914da4a45ce3c524d2833f55b5fe4"
+        "revision" : "7f9845c7b0b3edc4b43efa208d3937d8ae0e7534"
       }
     },
     {
@@ -51,8 +51,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/alin23/Magnet",
       "state" : {
-        "revision" : "50c86d53d7860250e8557dfbb425e96bc424993f",
-        "version" : "4.2.0"
+        "revision" : "c513c1354c0144d44cf3de412bf8f43e381eb58d",
+        "version" : "4.3.0"
       }
     },
     {
@@ -69,8 +69,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/Clipy/Sauce",
       "state" : {
-        "revision" : "1fce89ccc9cbb091022c17ef8f9939901d4e951a",
-        "version" : "2.5.2"
+        "revision" : "680d5022fe8d62256a309f4987354c31383ebfa1",
+        "version" : "2.6.0"
       }
     },
     {
