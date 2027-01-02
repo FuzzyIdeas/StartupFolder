@@ -129,9 +129,6 @@ class StartupItem: Identifiable, CustomStringConvertible {
     var isTerminating = false
     var icon: NSImage?
 
-    /// The process of an item that was already running when it was found, since the app has no `process` for it.
-    var runningProcess: ProcessID?
-
     /// Whether the app launched `runningProcess` before it was reopened.
     @ObservationIgnored var isLaunchedByApp = false
 
@@ -143,6 +140,17 @@ class StartupItem: Identifiable, CustomStringConvertible {
     @ObservationIgnored var appTerminatedObserver: AnyCancellable?
 
     var ignoreKeepAlive: ExpiringBool = false
+
+    /// The process of an item that was already running when it was found, since the app has no `process` for it.
+    var runningProcess: ProcessID? {
+        didSet {
+            guard runningProcess != oldValue else {
+                return
+            }
+            exitWatcher?.cancel()
+            exitWatcher = runningProcess.map(watchExit)
+        }
+    }
 
     var bundleIdentifier: String? {
         file.bundleIdentifier
@@ -162,7 +170,7 @@ class StartupItem: Identifiable, CustomStringConvertible {
 
     var status: ExecutionStatus = .notStarted {
         didSet {
-            guard !ignoreKeepAlive.value, canBeKeptAlive else {
+            guard !ignoreKeepAlive.value, !isStopped, canBeKeptAlive else {
                 return
             }
             if status == .failed, (Defaults[.keepAliveMode][bundleIdentifier ?? path] ?? .onFail) != .onSuccess {
@@ -278,7 +286,7 @@ class StartupItem: Identifiable, CustomStringConvertible {
                 return
             }
             runningProcess = found
-            isLaunchedByApp = false
+            isLaunchedByApp = launched?.process == found
             startTime = found.startDate
         }
 
@@ -306,6 +314,24 @@ class StartupItem: Identifiable, CustomStringConvertible {
             stdoutFilePath = output?.stdout
             stderrFilePath = output?.stderr
             updateOutputSizes()
+        }
+    }
+
+    /// Show that the process that was found running has ended, and start the item again if it's always kept alive.
+    ///
+    /// Only the parent of a process gets its exit code, so the app can't tell whether this one failed, and the
+    /// other modes of keep alive depend on that.
+    func runningProcessExited(_ exited: ProcessID) {
+        guard runningProcess == exited else {
+            return
+        }
+        let isKeptAlive = isLaunchedByApp && !isStopped && canBeKeptAlive && Defaults[.keepAliveMode][path] == .always
+
+        runningProcess = nil
+        endTime = Date()
+        status = .terminated
+        if isKeptAlive {
+            handleKeepAlive(unlessRunning: true)
         }
     }
 
@@ -354,6 +380,7 @@ class StartupItem: Identifiable, CustomStringConvertible {
                 return
             }
 
+            keepAliveTask?.cancel()
             SM.startupItems.removeAll { $0.id == id }
             self.url = trashURL
             isTrashed = true
@@ -398,6 +425,7 @@ class StartupItem: Identifiable, CustomStringConvertible {
             return
         }
 
+        keepAliveTask?.cancel()
         endTime = nil
         if type == .app {
             status = .running
@@ -425,6 +453,7 @@ class StartupItem: Identifiable, CustomStringConvertible {
     }
 
     func stop() async -> Bool {
+        keepAliveTask?.cancel()
         if let launchTask {
             // There is no process to stop until the launch is done, which can take long when the drive doesn't answer.
             await launchTask.value
@@ -519,10 +548,12 @@ class StartupItem: Identifiable, CustomStringConvertible {
                 app.forceTerminate()
                 status = .terminated
             } else if let process {
+                isStopped = true
                 let pid = process.processIdentifier
                 kill(pid, SIGKILL)
                 status = .terminated
             } else if let runningProcess {
+                isStopped = true
                 runningProcess.send(signal: SIGKILL)
                 status = .terminated
             }
@@ -533,14 +564,25 @@ class StartupItem: Identifiable, CustomStringConvertible {
     /// Ask the process of the item to quit if this app launched it, now or before it was reopened.
     func terminateLaunchedProcess() {
         if let process {
+            isStopped = true
             process.terminate()
         } else if isLaunchedByApp {
+            isStopped = true
             runningProcess?.send(signal: SIGTERM)
         }
     }
 
     /// The launch that still waits for the drive.
     @ObservationIgnored private var launchTask: Task<Void, Never>?
+
+    /// Waits a few seconds, then starts the item again.
+    @ObservationIgnored private var keepAliveTask: Task<Void, Never>?
+
+    /// Whether the app asked the process of the item to quit. That one is never brought back by keep alive, no matter
+    /// how long it takes to quit.
+    @ObservationIgnored private var isStopped = false
+
+    @ObservationIgnored private var exitWatcher: DispatchSourceProcess?
 
     @ObservationIgnored private var isReadingOutputSizes = false
     @ObservationIgnored private var shouldReadOutputSizesAgain = false
@@ -552,13 +594,31 @@ class StartupItem: Identifiable, CustomStringConvertible {
         if let app {
             app.terminate()
         } else if let process {
+            isStopped = true
             process.terminate()
         } else if let runningProcess {
+            isStopped = true
             runningProcess.send(signal: SIGTERM)
         }
     }
 
-    private func handleKeepAlive() {
+    /// Get told when a process that isn't a child of this app ends.
+    private func watchExit(of process: ProcessID) -> DispatchSourceProcess {
+        let watcher = DispatchSource.makeProcessSource(identifier: process.pid, eventMask: .exit, queue: .main)
+        watcher.setEventHandler { [weak self] in
+            MainActor.assumeIsolated {
+                self?.runningProcessExited(process)
+            }
+        }
+        watcher.activate()
+        return watcher
+    }
+
+    /// Start the item again after a few seconds, if keep alive is on.
+    ///
+    /// With `unlessRunning`, another process that runs the item is tracked instead, such as a part of the script that
+    /// continues in the background.
+    private func handleKeepAlive(unlessRunning: Bool = false) {
         terminationTimestamps.append(Date())
         terminationTimestamps = terminationTimestamps.filter { $0.timeIntervalSinceNow > -30 }
 
@@ -568,9 +628,10 @@ class StartupItem: Identifiable, CustomStringConvertible {
         }
 
         let url = url
-        Task { [weak self] in
+        keepAliveTask?.cancel()
+        keepAliveTask = Task { [weak self] in
             let exists = await usingFiles { FileManager.default.fileExists(atPath: url.path) && !url.isBrokenLink }
-            guard let self else {
+            guard let self, !Task.isCancelled else {
                 return
             }
             guard exists else {
@@ -579,12 +640,26 @@ class StartupItem: Identifiable, CustomStringConvertible {
                 return
             }
 
-            if Defaults[.keepAlive][bundleIdentifier ?? path] == true {
-                log.info("Restarting \(name) in 3 seconds due to keep alive setting.")
-                mainAsyncAfter(3) { [weak self] in
-                    self?.launch()
+            guard Defaults[.keepAlive][bundleIdentifier ?? path] == true else {
+                return
+            }
+            log.info("Restarting \(name) in 3 seconds due to keep alive setting.")
+            try? await Task.sleep(for: .seconds(3))
+
+            if unlessRunning, !Task.isCancelled {
+                let (file, launched) = (file, Defaults[.launchedProcesses][path])
+                if let found = await usingFiles({ StartupFolder.runningProcess(of: file, launched: launched, in: RunningProcess.all()) }) {
+                    guard !Task.isCancelled else {
+                        return
+                    }
+                    trackProcess(found, launched: launched)
+                    return
                 }
             }
+            guard !Task.isCancelled else {
+                return
+            }
+            launch()
         }
     }
 
@@ -669,13 +744,16 @@ class StartupItem: Identifiable, CustomStringConvertible {
         }
 
         process = launch?.process
+        runningProcess = nil
+        // A restart also turns keep alive off for a few seconds, but the new process can already fail in that time.
+        ignoreKeepAlive.set(false, expireAfter: nil)
+        isStopped = false
         guard let launchedProcess = launch?.process else {
             status = .failed
             log.error("Failed to launch process for \(url)")
             return
         }
 
-        runningProcess = nil
         Defaults[.launchedProcesses][path] = launch?.launched
         status = .running
         startTime = Date()

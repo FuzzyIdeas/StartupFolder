@@ -344,9 +344,8 @@ class StartupManager {
 
     private func checkRunningProcesses() {
         for item in startupItems {
-            if let runningProcess = item.runningProcess, item.app == nil, item.process == nil, !runningProcess.isRunning {
-                item.status = .terminated
-                item.runningProcess = nil
+            if let runningProcess = item.runningProcess, !runningProcess.isRunning {
+                item.runningProcessExited(runningProcess)
             }
         }
     }
