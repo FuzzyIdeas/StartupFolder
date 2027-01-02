@@ -132,6 +132,9 @@ class StartupItem: Identifiable, CustomStringConvertible {
     /// The process of an item that was already running when it was found, since the app has no `process` for it.
     var runningProcess: ProcessID?
 
+    /// Whether the app launched `runningProcess` before it was reopened.
+    @ObservationIgnored var isLaunchedByApp = false
+
     var launching = false
 
     @ObservationIgnored lazy var path: String = url.path
@@ -275,6 +278,7 @@ class StartupItem: Identifiable, CustomStringConvertible {
                 return
             }
             runningProcess = found
+            isLaunchedByApp = false
             startTime = found.startDate
         }
 
@@ -298,6 +302,7 @@ class StartupItem: Identifiable, CustomStringConvertible {
             guard runningProcess == found else {
                 return
             }
+            isLaunchedByApp = output != nil
             stdoutFilePath = output?.stdout
             stderrFilePath = output?.stderr
             updateOutputSizes()
@@ -521,6 +526,15 @@ class StartupItem: Identifiable, CustomStringConvertible {
             }
         }
         isTerminating = false
+    }
+
+    /// Ask the process of the item to quit if this app launched it, now or before it was reopened.
+    func terminateLaunchedProcess() {
+        if let process {
+            process.terminate()
+        } else if isLaunchedByApp {
+            runningProcess?.send(signal: SIGTERM)
+        }
     }
 
     /// The launch that still waits for the drive.

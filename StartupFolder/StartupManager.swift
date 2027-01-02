@@ -103,14 +103,14 @@ class StartupManager {
         }
 
         if onCleanup.contains(.terminateProcesses) {
-            for item in startupItems where item.process != nil && item.type != .shortcut {
-                item.process?.terminate()
+            for item in startupItems where item.type != .shortcut {
+                item.terminateLaunchedProcess()
             }
         }
 
         if onCleanup.contains(.stopShortcuts) {
             for item in startupItems where item.type == .shortcut {
-                item.process?.terminate()
+                item.terminateLaunchedProcess()
             }
         }
 
