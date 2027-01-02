@@ -262,6 +262,11 @@ class StartupManager {
         }
 
         let startupItems = startupItems.filter { !$0.hasRunningApp() }
+        guard !startupItems.isEmpty else {
+            launchInProgress = false
+            allLaunched = true
+            return
+        }
         let count = startupItems.count
         for (index, item) in startupItems.sorted().enumerated() {
             let workItem = mainAsyncAfter(delayBetweenItems * index.d) {
