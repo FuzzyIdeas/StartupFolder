@@ -488,13 +488,7 @@ class StartupItem: Identifiable, CustomStringConvertible {
 
         ignoreKeepAlive.set(true, expireAfter: 7)
 
-        if let app {
-            app.terminate()
-        } else if let process {
-            process.terminate()
-        } else if let pid {
-            kill(pid, SIGTERM)
-        }
+        requestQuit()
 
         if await (waitUntilTerminated(for: 3)) {
             withoutKeepAlive {
@@ -521,11 +515,7 @@ class StartupItem: Identifiable, CustomStringConvertible {
 
         ignoreKeepAlive.set(true, expireAfter: 7)
 
-        if let app {
-            app.terminate()
-        } else if let process {
-            process.terminate()
-        }
+        requestQuit()
 
         if await !waitUntilTerminated(for: 3) {
             forceTerminate()
@@ -583,6 +573,17 @@ class StartupItem: Identifiable, CustomStringConvertible {
     @ObservationIgnored private var shouldReadOutputSizesAgain = false
 
     private var terminationTimestamps: [Date] = []
+
+    /// Ask the item to quit, as an app, as a process that this app launched, or by the pid of a process that was already running.
+    private func requestQuit() {
+        if let app {
+            app.terminate()
+        } else if let process {
+            process.terminate()
+        } else if let pid {
+            kill(pid, SIGTERM)
+        }
+    }
 
     private func handleKeepAlive() {
         terminationTimestamps.append(Date())
