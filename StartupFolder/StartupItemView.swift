@@ -271,27 +271,27 @@ struct StartupItemView: View {
 
             if item.stdoutFilePath != nil {
                 Button {
-                    if outSize < 100 * 1024 {
+                    if item.stdoutSize < 100 * 1024 {
                         showStdout = true
                     } else if let url = item.stdoutFilePath?.url {
                         NSWorkspace.shared.open([url], withApplicationAt: Defaults[.editorApp], configuration: NSWorkspace.OpenConfiguration())
                     }
                 } label: {
-                    Label(outSize <= 0 ? "No output" : "View output", systemImage: "doc.text")
+                    Label(item.stdoutSize <= 0 ? "No output" : "View output", systemImage: "doc.text")
                 }
-                .disabled(outSize <= 0)
+                .disabled(item.stdoutSize <= 0)
             }
             if item.stdoutFilePath != nil {
                 Button {
-                    if errSize < 100 * 1024 {
+                    if item.stderrSize < 100 * 1024 {
                         showStderr = true
                     } else if let url = item.stderrFilePath?.url {
                         NSWorkspace.shared.open([url], withApplicationAt: Defaults[.editorApp], configuration: NSWorkspace.OpenConfiguration())
                     }
                 } label: {
-                    Label(errSize <= 0 ? "No errors" : "View errors", systemImage: "exclamationmark.triangle")
+                    Label(item.stderrSize <= 0 ? "No errors" : "View errors", systemImage: "exclamationmark.triangle")
                 }
-                .disabled(errSize <= 0)
+                .disabled(item.stderrSize <= 0)
             }
         }
     }
@@ -333,8 +333,7 @@ struct StartupItemView: View {
     /// Keep the output buttons up to date while the item runs, since it can write at any time.
     func watchOutput() async {
         repeat {
-            outSize = item.stdoutFilePath?.fileSize() ?? 0
-            errSize = item.stderrFilePath?.fileSize() ?? 0
+            item.updateOutputSizes()
             guard item.isRunning, item.type != .app else {
                 return
             }
@@ -378,8 +377,6 @@ struct StartupItemView: View {
 
     @State private var showStdout = false
     @State private var showStderr = false
-    @State private var outSize = 0
-    @State private var errSize = 0
 
 }
 

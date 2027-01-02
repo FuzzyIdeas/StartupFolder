@@ -130,6 +130,10 @@ class StartupItem: Identifiable, CustomStringConvertible {
     var stdoutFilePath: FilePath?
     var stderrFilePath: FilePath?
 
+    /// Sizes of the output files in bytes, as of the last `updateOutputSizes()`.
+    var stdoutSize = 0
+    var stderrSize = 0
+
     var name: String
     var type: StartupItemType
     var exitCode: Int32?
@@ -355,6 +359,35 @@ class StartupItem: Identifiable, CustomStringConvertible {
         }
     }
 
+    /// Read the sizes of the output files on another thread, because the read blocks for as long as the drive doesn't answer.
+    ///
+    /// Only one read runs at a time for each item. A call during a read makes it run once more at the end, so that the
+    /// last output of an item that just finished is still counted.
+    func updateOutputSizes() {
+        guard !isReadingOutputSizes else {
+            shouldReadOutputSizesAgain = true
+            return
+        }
+        isReadingOutputSizes = true
+
+        Task {
+            repeat {
+                shouldReadOutputSizesAgain = false
+                let (stdoutPath, stderrPath) = (stdoutFilePath, stderrFilePath)
+                let sizes = await fileSizes(of: [stdoutPath, stderrPath])
+
+                // The item can get new output files during the read, and an equal value would still redraw its row.
+                if stdoutPath == stdoutFilePath, stdoutSize != sizes[0] {
+                    stdoutSize = sizes[0]
+                }
+                if stderrPath == stderrFilePath, stderrSize != sizes[1] {
+                    stderrSize = sizes[1]
+                }
+            } while shouldReadOutputSizesAgain
+            isReadingOutputSizes = false
+        }
+    }
+
     func readStdout() -> String? {
         guard let stdoutFilePath else {
             return nil
@@ -545,6 +578,9 @@ class StartupItem: Identifiable, CustomStringConvertible {
         }
         isTerminating = false
     }
+
+    @ObservationIgnored private var isReadingOutputSizes = false
+    @ObservationIgnored private var shouldReadOutputSizesAgain = false
 
     private var terminationTimestamps: [Date] = []
 
@@ -815,4 +851,22 @@ func getStdoutAndStderrPaths(pid: Int32) -> (FilePath?, FilePath?) {
     let stderrPath = args.first { $0.hasPrefix("__swift_stderr=") }?.replacingOccurrences(of: "__swift_stderr=", with: "").existingFilePath
 
     return (stdoutPath, stderrPath)
+}
+
+/// The size of each file in bytes, 0 for a missing one.
+///
+/// `fileSize()` stops waiting after 5 seconds and leaves its read running, so calling it again would add one more
+/// blocked thread each time. This one returns only when the drive answers. The queue is a new serial one, because such
+/// a queue always gets a thread, even when other reads are blocked.
+func fileSizes(of paths: [FilePath?]) async -> [Int] {
+    await withCheckedContinuation { continuation in
+        DispatchQueue(label: "com.lowtechguys.StartupFolder.fileSizes", qos: .utility).async {
+            continuation.resume(returning: paths.map { path in
+                guard let path, let attributes = try? fm.attributesOfItem(atPath: path.string) else {
+                    return 0
+                }
+                return (attributes[.size] as? Int) ?? 0
+            })
+        }
+    }
 }
