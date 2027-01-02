@@ -189,25 +189,32 @@ struct SettingsView: View {
                 return
             }
 
-            do {
-                let contents = try FileManager.default.contentsOfDirectory(atPath: url.path)
-                guard contents.isEmpty else {
-                    errorMessage = "The selected folder is not empty."
-                    showErrorAlert = true
-                    return
+            let oldURL = startupFolderPath
+            Task {
+                let result = await usingFiles { moveStartupFolderContents(from: oldURL, to: url) }
+                if result.isUsable {
+                    startupFolderPath = url
+                    SM.openStartupFolder()
                 }
-                moveStartupFolderContents(to: url)
-                startupFolderPath = url
-            } catch {
-                errorMessage = "Failed to read the contents of the selected folder: \(error.localizedDescription)"
-                showErrorAlert = true
+                if let error = result.error {
+                    errorMessage = error
+                    showErrorAlert = true
+                }
             }
         }
     }
 
-    private func moveStartupFolderContents(to newURL: URL) {
+    /// The new folder is used even if some items could not be moved to it.
+    private nonisolated func moveStartupFolderContents(from oldURL: URL, to newURL: URL) -> (isUsable: Bool, error: String?) {
         let fileManager = FileManager.default
-        let oldURL = startupFolderPath
+
+        do {
+            guard try fileManager.contentsOfDirectory(atPath: newURL.path).isEmpty else {
+                return (false, "The selected folder is not empty.")
+            }
+        } catch {
+            return (false, "Failed to read the contents of the selected folder: \(error.localizedDescription)")
+        }
 
         do {
             let contents = try fileManager.contentsOfDirectory(at: oldURL, includingPropertiesForKeys: nil, options: [])
@@ -216,9 +223,9 @@ struct SettingsView: View {
                 try fileManager.moveItem(at: item, to: destinationURL)
             }
             try fileManager.removeItem(at: oldURL)
+            return (true, nil)
         } catch {
-            errorMessage = "Failed to move contents of Startup folder: \(error.localizedDescription)"
-            showErrorAlert = true
+            return (true, "Failed to move contents of Startup folder: \(error.localizedDescription)")
         }
     }
 }
