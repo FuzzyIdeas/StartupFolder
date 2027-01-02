@@ -20,8 +20,13 @@ class AppDelegate: LowtechIndieAppDelegate {
 
     var window: NSWindow?
 
-    /// if env contains login=true
-    var isLaunchedAtLogin = ProcessInfo.processInfo.environment["login"] == "true"
+    /// Whether the login agent opened the app, which passes it login=true. The variable is removed once it's read:
+    /// `StagedUpdate` reopens the app from a child process, `open` passes the environment on, and the new version
+    /// would launch the startup items again.
+    var isLaunchedAtLogin: Bool = {
+        defer { unsetenv("login") }
+        return ProcessInfo.processInfo.environment["login"] == "true"
+    }()
 
     var isSystemShuttingDown = false
 
