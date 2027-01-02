@@ -3,6 +3,24 @@
     <channel>
         <title>StartupFolder</title>
         <item>
+            <title>1.2.3</title>
+            <pubDate>Sat, 02 Jan 2027 02:41:15 +0200</pubDate>
+            <link>https://lowtechguys.com/startupfolder</link>
+            <sparkle:fullReleaseNotesLink>https://github.com/FuzzyIdeas/StartupFolder/releases</sparkle:fullReleaseNotesLink>
+            <sparkle:version>1.2.3</sparkle:version>
+            <sparkle:shortVersionString>1.2.3</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+            <sparkle:releaseNotesLink>https://files.lowtechguys.com/ReleaseNotes/StartupFolder-1.2.3.html</sparkle:releaseNotesLink>
+            <enclosure url="https://files.lowtechguys.com/releases/StartupFolder-1.2.3.dmg" length="9476399" type="application/octet-stream" sparkle:edSignature="CV9ZVVfl1OhLzySLi1MdkAKYqCIOaEUgKfnI0+3QBGQGefyRW0wimXOPLGAkIwzAehU4H9scBKoPHx8mUdS5Aw=="/>
+            <sparkle:deltas>
+                <enclosure url="https://files.lowtechguys.com/releases/StartupFolder1.2.3-1.2.2.delta" sparkle:deltaFrom="1.2.2" length="814274" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976528" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="3RTyjD2BCS3sunqiBSZm+dBa5MgnqTh/NpZWLxXuK6CPxx5vQCLLzynqalxPDUxrbXPSRIGYUuX11E33hXsaBw=="/>
+                <enclosure url="https://files.lowtechguys.com/releases/StartupFolder1.2.3-1.2.1.delta" sparkle:deltaFrom="1.2.1" length="5779354" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="977840" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="O8vBiBLekmj5x/r0Csofn2avYrMhLbFvnE3A1mIQhT6OBRayUFf6mpFQ28jQt5IFKwdFQeD0b8t2pxku1P4EBw=="/>
+                <enclosure url="https://files.lowtechguys.com/releases/StartupFolder1.2.3-1.2.0.delta" sparkle:deltaFrom="1.2.0" length="5843778" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="977840" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="LvqeXFNKurDhrwpPaUmeyTEfhVeQ1w8ARjgCP+zjqqjyc20cXvBCTqrCgRDeMC0z9KS6FDiO0NQ5W8CxcN+sDQ=="/>
+                <enclosure url="https://files.lowtechguys.com/releases/StartupFolder1.2.3-1.1.5.delta" sparkle:deltaFrom="1.1.5" length="6535370" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="864784" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="8zIhM2WGLKcSikluLD8h4u5OFPNgET39pjizYLMLz2bAaDgvK5f4uOxZhXAj1J9IDxbgQL0/pDout4xFdQXPAg=="/>
+                <enclosure url="https://files.lowtechguys.com/releases/StartupFolder1.2.3-1.1.4.delta" sparkle:deltaFrom="1.1.4" length="6535166" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="864784" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="mYMj2hpGwsQWveQCLn732NAUrye0tYGQVdOe2nysvdiKBXBQ2OoxRBc/fa7AmfUDeKvaZChOkcI+K0DILB8yCA=="/>
+            </sparkle:deltas>
+        </item>
+        <item>
             <title>1.2.2</title>
             <pubDate>Mon, 28 Dec 2026 16:11:31 +0200</pubDate>
             <link>https://lowtechguys.com/startupfolder</link>
