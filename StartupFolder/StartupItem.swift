@@ -367,9 +367,11 @@ class StartupItem: Identifiable, CustomStringConvertible {
             return
         }
 
-        let (url, id, name, folder) = (url, id, name, SM.startupFolderPath)
+        let (url, id, name, startupFolder) = (url, id, name, SM.startupFolderPath)
+        let subfolder = folder.map { startupFolder.appendingPathComponent($0.string, isDirectory: true) }
         Task {
             let restoredURL = await usingFiles { () -> URL? in
+                let folder = subfolder.flatMap { $0.isDir() ? $0 : nil } ?? startupFolder
                 let restoredURL = folder.appendingPathComponent(name)
                 do {
                     try FileManager.default.moveItem(at: url, to: restoredURL)
