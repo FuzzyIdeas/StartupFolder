@@ -53,10 +53,13 @@ class StartupManager {
 
     var allLaunched = false
 
+    /// Whether the items were read at least once.
+    var isLoaded = false
+    /// Whether the drive is slow to answer while the items are read.
+    var isSlowToLoad = false
+
     var launchWorkItems: [DispatchWorkItem] = []
     var stopTask: Task<Void, Never>?
-
-    var fetchProcessInfoWorkItems: [DispatchWorkItem] = []
 
     var processCheckTimer: Timer?
 
@@ -112,99 +115,81 @@ class StartupManager {
         }
 
     }
-    func watchStartupFolder() {
-        do {
-            try LowtechFSEvents.startWatching(paths: [startupFolderPath.path], for: ObjectIdentifier(self), latency: 3) { event in
-                guard let flags = event.flag, flags.hasElements(from: [.itemCreated, .itemRemoved, .itemRenamed, .itemModified]) else {
-                    return
-                }
-                log.debug("Event: \(event)")
-                SM.loadStartupItems()
-            }
-        } catch {
-            log.error("Failed to watch Startup folder: \(error)")
+
+    /// Load the items and watch for changes, for the first time or after another folder is chosen.
+    func openStartupFolder() {
+        let folder = startupFolderPath
+        loadStartupItems()
+        Task {
+            await usingFiles { self.createStartupFolder(at: folder) }
+            watchStartupFolder()
         }
     }
 
-    func setupStartupFolder() {
-        let fileManager = FileManager.default
-        if !fileManager.fileExists(atPath: startupFolderPath.path) {
-            do {
-                try fileManager.createDirectory(at: startupFolderPath, withIntermediateDirectories: true, attributes: nil)
-                log.info("Created Startup folder at \(startupFolderPath)")
-            } catch {
-                log.error("Failed to create Startup folder: \(error)")
-            }
-        }
-    }
-
+    /// Read the items from the Startup folder on another thread, because a read blocks for as long as the drive doesn't answer.
+    ///
+    /// Only one read runs at a time. A call during a read makes it run once more at the end.
     func loadStartupItems() {
-        let enumerator = FileManager.default.enumerator(at: startupFolderPath, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles, .skipsPackageDescendants, .includesDirectoriesPostOrder]) {
-            url, error in
-            log.warning("Failed to enumerate Startup folder at \(url): \(error)")
-            return true
-        }
-        let startupPathComponents = startupFolderPath.filePath?.components
-
-        var newItems: [StartupItem] = []
-        while let file = (enumerator?.nextObject() as? URL) {
-            guard let resourceValues = try? file.resourceValues(forKeys: [.isDirectoryKey]),
-                  let isDirectory = resourceValues.isDirectory, !isDirectory
-            else {
-                continue
-            }
-
-            let resolved = file.resolvingAliasOrSymlink
-            if resolved != file, !FileManager.default.fileExists(atPath: resolved.path) {
-                log.warning("Skipping broken symlink/alias: \(file.path) -> \(resolved.path)")
-                continue
-            }
-
-            log.debug("Adding item at \(file.path)")
-            var folder: FilePath.ComponentView?
-            if let startupPathComponents, let path = file.filePath {
-                let subfolder = path.removingLastComponent().components.trimmingPrefix(startupPathComponents)
-                if !subfolder.isEmpty {
-                    folder = FilePath.ComponentView(subfolder)
-                }
-            }
-            newItems.append(StartupItem(url: file, folder: folder, startProcessInfoFetching: false))
+        guard loadTask == nil else {
+            shouldLoadAgain = true
+            return
         }
 
-        var mergedItems: [StartupItem] = []
-        for newItem in newItems {
-            if let existingItem = startupItems.first(where: { $0.url == newItem.url }) {
-                existingItem.name = newItem.name
-                existingItem.type = newItem.type
-                existingItem.folder = newItem.folder
-                mergedItems.append(existingItem)
-            } else {
-                mergedItems.append(newItem)
+        loadTask = Task {
+            let progress = Task {
+                try await Task.sleep(for: .milliseconds(300))
+                try Task.checkCancellation()
+                isSlowToLoad = true
             }
+            repeat {
+                shouldLoadAgain = false
+                let folder = startupFolderPath
+                let loadedURLs = Set(startupItems.map(\.url))
+                let files = await usingFiles { ItemFile.all(in: folder) { !loadedURLs.contains($0) } }
+                merge(files)
+                await findRunningItems()
+            } while shouldLoadAgain
+            progress.cancel()
+            isSlowToLoad = false
+            isLoaded = true
+            loadTask = nil
         }
-        startupItems = mergedItems
-        for item in fetchProcessInfoWorkItems {
-            item.cancel()
-        }
-        fetchProcessInfoWorkItems = startupItems.map { item in
-            asyncNow { item.fetchProcessInfo(url: item.url, type: item.type) }
+    }
+
+    /// Add files to the Startup folder on another thread, then load them.
+    func addItems(_ add: @escaping (_ folder: URL) -> Void) {
+        let folder = startupFolderPath
+        Task {
+            await usingFiles { add(folder) }
+            loadStartupItems()
         }
     }
 
     func launchStartupItems(delay: TimeInterval? = nil) {
         launchInProgress = true
 
-        if (delay ?? startupDelay) > 0 {
-            let workItem = mainAsyncAfter(startupDelay) {
-                self.runStartupItemsWithDelay()
+        launchTask = Task {
+            // At login, the items are still being read at this point.
+            if !isLoaded {
+                await loadTask?.value
             }
-            launchWorkItems = [workItem]
-        } else {
-            runStartupItemsWithDelay()
+            guard !Task.isCancelled else {
+                return
+            }
+
+            if (delay ?? startupDelay) > 0 {
+                let workItem = mainAsyncAfter(startupDelay) {
+                    self.runStartupItemsWithDelay()
+                }
+                launchWorkItems = [workItem]
+            } else {
+                runStartupItemsWithDelay()
+            }
         }
     }
 
     func cancelOperations() {
+        launchTask?.cancel()
         for workItem in launchWorkItems {
             workItem.cancel()
         }
@@ -234,6 +219,76 @@ class StartupManager {
 
     @ObservationIgnored @Default(.startupDelay) private var startupDelay
     @ObservationIgnored @Default(.delayBetweenItems) private var delayBetweenItems
+
+    @ObservationIgnored private var loadTask: Task<Void, Never>?
+    @ObservationIgnored private var shouldLoadAgain = false
+    @ObservationIgnored private var launchTask: Task<Void, Never>?
+
+    private nonisolated func createStartupFolder(at folder: URL) {
+        let fileManager = FileManager.default
+        if !fileManager.fileExists(atPath: folder.path) {
+            do {
+                try fileManager.createDirectory(at: folder, withIntermediateDirectories: true, attributes: nil)
+                log.info("Created Startup folder at \(folder)")
+            } catch {
+                log.error("Failed to create Startup folder: \(error)")
+            }
+        }
+    }
+
+    private func watchStartupFolder() {
+        do {
+            LowtechFSEvents.stopWatching(for: ObjectIdentifier(self))
+            try LowtechFSEvents.startWatching(paths: [startupFolderPath.path], for: ObjectIdentifier(self), latency: 3) { event in
+                guard let flags = event.flag, flags.hasElements(from: [.itemCreated, .itemRemoved, .itemRenamed, .itemModified]) else {
+                    return
+                }
+                log.debug("Event: \(event)")
+                SM.loadStartupItems()
+            }
+        } catch {
+            log.error("Failed to watch Startup folder: \(error)")
+        }
+    }
+
+    private func merge(_ files: [ItemFile]) {
+        startupItems = files.map { file in
+            guard let item = startupItems.first(where: { $0.url == file.url }) else {
+                return StartupItem(file: file)
+            }
+            item.update(from: file)
+            return item
+        }
+    }
+
+    /// Track the items that are already running, such as the ones that were launched before the app was reopened.
+    private func findRunningItems() async {
+        let items = startupItems
+        let files = items.map(\.file)
+        let launchedProcesses = Defaults[.launchedProcesses]
+
+        let found = await usingFiles { () -> [(app: NSRunningApplication?, process: ProcessID?)] in
+            let processes = RunningProcess.all()
+            return files.map { file in
+                switch file.type {
+                case .app:
+                    (file.bundleIdentifier.flatMap { NSRunningApplication.runningApplications(withBundleIdentifier: $0).first }, nil)
+                case .script, .binary, .shortcut:
+                    (nil, runningProcess(of: file, launched: launchedProcesses[file.url.path], in: processes))
+                case .link, .other:
+                    (nil, nil)
+                }
+            }
+        }
+
+        for (item, found) in zip(items, found) {
+            if let app = found.app, !app.isTerminated {
+                item.trackApp(app)
+            } else if let process = found.process {
+                item.trackProcess(process, launched: launchedProcesses[item.path])
+            }
+        }
+    }
 
     private func runStartupItemsWithDelay() {
         guard delayBetweenItems > 0 else {
@@ -289,9 +344,9 @@ class StartupManager {
 
     private func checkRunningProcesses() {
         for item in startupItems {
-            if let pid = item.pid, item.app == nil, item.process == nil, kill(pid, 0) != 0 {
+            if let runningProcess = item.runningProcess, item.app == nil, item.process == nil, !runningProcess.isRunning {
                 item.status = .terminated
-                item.pid = nil
+                item.runningProcess = nil
             }
         }
     }

@@ -56,9 +56,7 @@ class AppDelegate: LowtechIndieAppDelegate {
         // Quitting with a cleanup turned on closes the startup items, and nothing would open them again.
         StagedUpdate.shared.busy = { Defaults[.onCleanup].isEmpty ? nil : "quitting closes the startup items" }
         StagedUpdate.shared.willQuit = { [self] in isSystemShuttingDown = true }
-        SM.setupStartupFolder()
-        SM.loadStartupItems()
-        SM.watchStartupFolder()
+        SM.openStartupFolder()
         if isLaunchedAtLogin {
             if Defaults[.showWindowAtStartup] {
                 WM.open("main")

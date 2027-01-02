@@ -64,7 +64,8 @@ extension View {
 extension Defaults.Keys {
     static let editorApp = Key<URL>("editorApp", default: URL(fileURLWithPath: "/System/Applications/TextEdit.app"))
     static let labelStyle = Key<LabelStyleSetting>("labelStyle", default: .titleOnly)
-    static let startupFolderPath = Key<URL>("startupFolderPath", default: FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Startup"))
+    // Without isDirectory, this reads the folder on the main thread and waits for its drive.
+    static let startupFolderPath = Key<URL>("startupFolderPath", default: FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Startup", isDirectory: true))
     static let onCleanup = Key<[CleanupBehavior]>("onCleanup", default: [])
     static let startupDelay = Key<Double>("startupDelay", default: 0)
     static let delayBetweenItems = Key<Double>("delayBetweenItems", default: 0)
@@ -76,6 +77,7 @@ extension Defaults.Keys {
     static let hideAppOnLaunch = Key<[String: Bool]>("hideAppOnLaunch", default: [:])
     static let keepAlive = Key<[String: Bool]>("keepAlive", default: [:])
     static let keepAliveMode = Key<[String: KeepAliveMode]>("keepAliveMode", default: [:])
+    static let launchedProcesses = Key<[String: LaunchedProcess]>("launchedProcesses", default: [:])
 }
 
 enum KeepAliveMode: String, CaseIterable, Identifiable, Defaults.Serializable {

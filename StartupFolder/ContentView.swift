@@ -16,7 +16,10 @@ struct FooterView: View {
     var body: some View {
         HStack {
             Button {
-                NSWorkspace.shared.open(startupManager.startupFolderPath)
+                let folder = startupManager.startupFolderPath
+                Task {
+                    await usingFiles { NSWorkspace.shared.open(folder) }
+                }
             } label: {
                 Label("Open Startup Folder", systemImage: "folder.fill")
             }
@@ -33,11 +36,13 @@ struct FooterView: View {
                 guard dialog.runModal() == .OK else {
                     return
                 }
-                for url in dialog.urls {
-                    let destinationURL = startupManager.startupFolderPath.appendingPathComponent(url.lastPathComponent)
-                    try? FileManager.default.createSymbolicLink(at: destinationURL, withDestinationURL: url)
+                let urls = dialog.urls
+                startupManager.addItems { folder in
+                    for url in urls {
+                        let destinationURL = folder.appendingPathComponent(url.lastPathComponent)
+                        try? FileManager.default.createSymbolicLink(at: destinationURL, withDestinationURL: url)
+                    }
                 }
-                startupManager.loadStartupItems()
             } label: {
                 Label("Add App", systemImage: "app.badge.fill")
             }
@@ -88,25 +93,28 @@ struct FooterView: View {
             return
         }
 
-        let scriptURL = startupManager.startupFolderPath.appendingPathComponent(name.safeFilename)
-        let shebang = selectedRunner == nil ? "" : "#!\(selectedRunner!.path)\n"
-        FileManager.default.createFile(
-            atPath: scriptURL.path,
-            contents: shebang.data(using: .utf8),
-            attributes: [.posixPermissions: selectedRunner == nil ? 0o644 : 0o755]
-        )
-        NSWorkspace.shared.open(
-            [scriptURL],
-            withApplicationAt: Defaults[.editorApp],
-            configuration: NSWorkspace.OpenConfiguration()
-        )
-        startupManager.loadStartupItems()
+        let (fileName, runner, editorApp) = (name.safeFilename, selectedRunner, Defaults[.editorApp])
+        startupManager.addItems { folder in
+            let scriptURL = folder.appendingPathComponent(fileName)
+            let shebang = runner.map { "#!\($0.path)\n" } ?? ""
+            FileManager.default.createFile(
+                atPath: scriptURL.path,
+                contents: shebang.data(using: .utf8),
+                attributes: [.posixPermissions: runner == nil ? 0o644 : 0o755]
+            )
+            NSWorkspace.shared.open(
+                [scriptURL],
+                withApplicationAt: editorApp,
+                configuration: NSWorkspace.OpenConfiguration()
+            )
+        }
     }
 
     func addURL() {
         guard url.isNotEmpty, let url = URL(string: url) else {
             return
         }
+        let fileName = name.safeFilename ?! url.absoluteString.safeFilename
         if url.scheme?.starts(with: "http") ?? false {
             let weblocContent = """
             <?xml version="1.0" encoding="UTF-8"?>
@@ -117,24 +125,25 @@ struct FooterView: View {
             </dict>
             </plist>
             """
-            let weblocURL = startupManager.startupFolderPath.appendingPathComponent((name.safeFilename ?! url.absoluteString.safeFilename) + ".webloc")
-            try? weblocContent.write(to: weblocURL, atomically: true, encoding: .utf8)
+            startupManager.addItems { folder in
+                try? weblocContent.write(to: folder.appendingPathComponent(fileName + ".webloc"), atomically: true, encoding: .utf8)
+            }
         } else {
             let urlContent = url.absoluteString
-            let urlFile = startupManager.startupFolderPath.appendingPathComponent((name.safeFilename ?! url.absoluteString.safeFilename) + ".link")
-            try? urlContent.write(to: urlFile, atomically: true, encoding: .utf8)
+            startupManager.addItems { folder in
+                try? urlContent.write(to: folder.appendingPathComponent(fileName + ".link"), atomically: true, encoding: .utf8)
+            }
         }
-        startupManager.loadStartupItems()
     }
 
     func addShortcut() {
         guard let shortcut = selectedShortcut else {
             return
         }
-        let shortcutURL = startupManager.startupFolderPath.appendingPathComponent(shortcut.name.safeFilename + ".shortcut")
-        let content = "\(shortcut.identifier)"
-        try? content.write(to: shortcutURL, atomically: true, encoding: .utf8)
-        startupManager.loadStartupItems()
+        startupManager.addItems { folder in
+            let shortcutURL = folder.appendingPathComponent(shortcut.name.safeFilename + ".shortcut")
+            try? shortcut.identifier.write(to: shortcutURL, atomically: true, encoding: .utf8)
+        }
     }
 
     @State private var showAddShortcut = false
@@ -149,8 +158,6 @@ struct FooterView: View {
 }
 
 struct ContentView: View {
-    @Default(.labelStyle) private var labelStyle
-    @Default(.firstWindowCloseNoticeShown) private var firstWindowCloseNoticeShown
     @State var startupManager = SM
 
     var itemList: some View {
@@ -224,7 +231,9 @@ struct ContentView: View {
         detail: {
             VStack(alignment: .leading) {
                 if (startupManager.filteredStartupItems ?? startupManager.startupItems).isEmpty {
-                    Text("No startup items").fill()
+                    if startupManager.isLoaded {
+                        Text("No startup items").fill()
+                    }
                 } else {
                     itemList.labelStyle(labelStyle)
                 }
@@ -272,7 +281,11 @@ struct ContentView: View {
                     Button {
                         startupManager.loadStartupItems()
                     } label: {
-                        Label("Reload", systemImage: "arrow.clockwise")
+                        if startupManager.isSlowToLoad {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Label("Reload", systemImage: "arrow.clockwise")
+                        }
                     }
                     .keyboardShortcut("r", modifiers: [.command])
                     .help("Reloads the startup items from the folder")
@@ -298,6 +311,9 @@ struct ContentView: View {
     }
 
     @State private var hoveringStartStop = false
+
+    @Default(.labelStyle) private var labelStyle
+    @Default(.firstWindowCloseNoticeShown) private var firstWindowCloseNoticeShown
 
     private func showAlert() {
         let alert = NSAlert()

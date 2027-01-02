@@ -149,7 +149,8 @@ struct StartupItemView: View {
                             if item.type == .shortcut, let url = item.shortcut?.url {
                                 NSWorkspace.shared.open(url)
                             } else {
-                                NSWorkspace.shared.activateFileViewerSelecting([item.url])
+                                // The same call on NSWorkspace waits for the drive on the main thread.
+                                _ = shellProcDevNull("/usr/bin/open", args: ["-R", item.path])
                             }
                         }) {
                             Image(systemName: "arrow.up.right.square")
@@ -347,7 +348,7 @@ struct StartupItemView: View {
 }
 
 @MainActor let RUNNING_ITEM: StartupItem = {
-    let s = StartupItem(url: "~/Startup/test-wait".existingFilePath!.url)
+    let s = StartupItem(file: ItemFile(url: "~/Startup/test-wait".existingFilePath!.url))
     s.status = .running
     s.startTime = Date().addingTimeInterval(-300)
     return s
