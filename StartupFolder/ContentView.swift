@@ -160,6 +160,14 @@ struct FooterView: View {
 struct ContentView: View {
     @State var startupManager = SM
 
+    /// Whether the list would be empty. The deleted items can still be put back after the last item is deleted.
+    var hasNoItems: Bool {
+        if let filteredItems = startupManager.filteredStartupItems {
+            return filteredItems.isEmpty
+        }
+        return startupManager.startupItems.isEmpty && startupManager.recentlyDeletedStartupItems.isEmpty
+    }
+
     var itemList: some View {
         List {
             if !startupManager.appItems.isEmpty {
@@ -230,7 +238,7 @@ struct ContentView: View {
         }
         detail: {
             VStack(alignment: .leading) {
-                if (startupManager.filteredStartupItems ?? startupManager.startupItems).isEmpty {
+                if hasNoItems {
                     if startupManager.isLoaded {
                         Text("No startup items").fill()
                     }
